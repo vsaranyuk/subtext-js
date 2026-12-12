@@ -1,0 +1,67 @@
+{
+  "name": "subtextapi",
+  "version": "1.0.0",
+  "description": "Zero-dependency TypeScript and JavaScript SDK for the Subtext YouTube Transcript and Comments API",
+  "license": "MIT",
+  "homepage": "https://subtextapi.com/youtube-transcript-api-javascript",
+  "keywords": [
+    "subtext",
+    "subtextapi",
+    "youtube",
+    "transcript",
+    "youtube-transcript",
+    "captions",
+    "subtitles",
+    "youtube-comments",
+    "sdk",
+    "typescript"
+  ],
+  "author": {
+    "name": "Vladimir Saraniuk",
+    "email": "support@subtextapi.com",
+    "url": "https://subtextapi.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vsaranyuk/subtext-js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vsaranyuk/subtext-js/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.cts",
+        "default": "./dist/cjs/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.esm.json",
+    "test": "node --test test/*.test.mjs test/*.test.cjs",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
