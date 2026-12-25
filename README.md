@@ -1,6 +1,6 @@
 # subtextapi (JavaScript / TypeScript SDK)
 
-Zero-dependency TypeScript and JavaScript SDK for the [Subtext](https://subtextapi.com) YouTube Transcript and Comments API. Runs on Node.js 18+, Next.js, Vercel Edge, Cloudflare Workers, Bun, and Deno using native `fetch`.
+Zero-dependency TypeScript and JavaScript SDK for the [Subtext](https://subtextapi.com) YouTube Transcript, Comments, Discovery, and Async Batch API. Runs on Node.js 18+, Next.js, Vercel Edge, Cloudflare Workers, Bun, and Deno using native `fetch`.
 
 ## Install
 
@@ -10,9 +10,9 @@ npm install subtextapi
 
 ## Quick start
 
-Create a free API key (25 starter credits, no credit card) at [subtextapi.com/account](https://subtextapi.com/account) and set `SUBTEXT_API_KEY`. In Node.js, `new Subtext()` reads `process.env.SUBTEXT_API_KEY` automatically.
+Create a free API key (50 starter credits on browser sign-up, or 25 via headless `POST /api/v1/signup`; no credit card) at [subtextapi.com/account](https://subtextapi.com/account) and set `SUBTEXT_API_KEY`. In Node.js, `new Subtext()` reads `process.env.SUBTEXT_API_KEY` automatically.
 
-If you omit the key, `transcript()`, `transcriptText()`, and page 1 of top-level `comments()` / `commentsText()` (without `includeReplies` or `cursor`) use the anonymous daily trial (2 calls/day per network). `languages()` and `account()` require an API key.
+If you omit the key, `transcript()`, `transcriptText()`, `video()`, page 1 of `search()`, and page 1 of top-level `comments()` / `commentsText()` (without `includeReplies` or `cursor`) use the anonymous daily trial (2 calls/day per network). All other methods require an API key.
 
 ```ts
 import { Subtext, SubtextError } from 'subtextapi';
@@ -45,7 +45,21 @@ const comments = await subtext.comments('dQw4w9WgXcQ', {
   includeReplies: true,
 });
 
-// 5. Check remaining balance (0 credits, requires API key)
+// 5. Video metadata, search, playlists, and channels
+const meta = await subtext.video('dQw4w9WgXcQ');
+const search = await subtext.search('neural networks', { type: 'video', sort: 'relevance' });
+const latest = await subtext.channelLatest('@3blue1brown'); // 0 credits (RSS)
+
+// 6. Async batch transcripts (up to 50 videos, or a playlist / channel)
+const created = await subtext.batchTranscripts({
+  videos: ['dQw4w9WgXcQ', 'arj7oStGLkU'],
+  format: 'md',
+  idempotencyKey: 'batch-2026-12-25-run-1', // unique per logical batch; reuse only when retrying
+});
+const done = await subtext.waitForJob(created.job_id);
+console.log(done.status, done.completed_items, done.credits_charged);
+
+// 7. Check remaining balance (0 credits, requires API key)
 const account = await subtext.account();
 console.log(account.credits_remaining);
 ```
@@ -60,11 +74,23 @@ console.log(account.credits_remaining);
 | `comments(video, opts?)` | `GET /api/v1/comments?format=json` | 1 (2 w/ replies) | `CommentsPage` (`threads`, `next_cursor`, `has_more`, `truncated`, `partial`) |
 | `commentsText(video, opts?)` | `GET /api/v1/comments` | 1 (2 w/ replies) | `string` (`md`, `text`, `csv`) |
 | `iterateComments(video, opts?)` | `GET /api/v1/comments` | 1/page (2 w/ replies) | Async generator with `maxPages` cap (default `5`) |
+| `video(video, opts?)` | `GET /api/v1/video` | 1 | `VideoMetadata` (`title`, `description`, `chapters`, `views`, `tags`, `available_languages`) |
+| `playlist(playlist \| { cursor }, opts?)` | `GET /api/v1/playlist` | 1/page | `PlaylistPage` (`items`, `has_more`, `next_cursor`) |
+| `iteratePlaylist(playlist, opts?)` | `GET /api/v1/playlist` | 1/page | Async generator with `maxPages` cap (default `5`) |
+| `channelVideos(channel \| { cursor }, opts?)` | `GET /api/v1/channel/videos` | 1/page | `ChannelVideosPage` (`items`, `tab`, `has_more`, `next_cursor`) |
+| `iterateChannelVideos(channel, opts?)` | `GET /api/v1/channel/videos` | 1/page | Async generator with `maxPages` cap (default `5`) |
+| `resolveChannel(channel, opts?)` | `GET /api/v1/channel/resolve` | 0 | `ChannelResolution` (`channel_id`, `handle`, `rss_url`) |
+| `channelLatest(channel, opts?)` | `GET /api/v1/channel/latest` | 0 | `ChannelLatest` (`source`, latest ~15 `items` from Atom RSS) |
+| `search(query \| { cursor }, opts?)` | `GET /api/v1/search` | 1/page | `SearchPage` (`items` of video/channel/playlist, `has_more`, `next_cursor`) |
+| `iterateSearch(query, opts?)` | `GET /api/v1/search` | 1/page | Async generator with `maxPages` cap (default `5`) |
+| `batchTranscripts(opts)` | `POST /api/v1/transcript/batch` | 1/succeeded item | `BatchJobCreated` (`job_id`, `status`, `poll_url`, `expires_at`) |
+| `job(jobId, opts?)` | `GET /api/v1/jobs/{job_id}` | 0 | `BatchJob` (`status`, `completed_items`, `failed_items`, `results`) |
+| `waitForJob(jobId, opts?)` | `GET /api/v1/jobs/{job_id}` | 0 | Polls `job()` until `completed` or `failed` (`pollIntervalMs`, `timeoutMs`, `signal`) |
 | `account(opts?)` | `GET /api/v1/account` | 0 | `Account` (`credits_remaining`, `plan`, `rate_limit_per_minute`) |
 
 ## Error handling and retries
 
-By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). Pass `idempotencyKey` on transcript or comment calls if you want guaranteed zero double-charging across mid-flight network drops. Set `maxRetries: 0` to disable retries.
+By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate batch jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
 
 Refused calls (`no_captions`, `language_not_available`, `comments_disabled`, `video_unavailable`) cost 0 credits and throw `SubtextError`:
 
@@ -102,6 +128,7 @@ console.log(tx.text); // plain text; use transcriptText(..., { format: 'md' }) f
 - [JavaScript & Node.js guide](https://subtextapi.com/youtube-transcript-api-javascript)
 - [API docs](https://subtextapi.com/api) ([Markdown](https://subtextapi.com/api.md) / [OpenAPI 3.1](https://subtextapi.com/api/openapi.json))
 - [Python SDK (`subtextapi`)](https://github.com/vsaranyuk/subtext-python)
+- [Hosted MCP Server & Agent Skill](https://subtextapi.com/youtube-mcp-server)
 - [n8n Community Node (`n8n-nodes-subtext`)](https://github.com/vsaranyuk/n8n-nodes-subtext)
 
 ## License

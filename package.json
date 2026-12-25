@@ -1,7 +1,7 @@
 {
   "name": "subtextapi",
-  "version": "1.0.0",
-  "description": "Zero-dependency TypeScript and JavaScript SDK for the Subtext YouTube Transcript and Comments API",
+  "version": "1.1.0",
+  "description": "Zero-dependency TypeScript and JavaScript SDK for the Subtext YouTube Transcript, Comments, Discovery, and Batch API",
   "license": "MIT",
   "homepage": "https://subtextapi.com/youtube-transcript-api-javascript",
   "keywords": [
@@ -13,6 +13,10 @@
     "captions",
     "subtitles",
     "youtube-comments",
+    "youtube-search",
+    "youtube-playlist",
+    "youtube-channel",
+    "batch",
     "sdk",
     "typescript"
   ],
