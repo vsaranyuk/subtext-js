@@ -9,6 +9,21 @@ function jsonResponse(body, status = 200, headers = {}) {
   });
 }
 
+function queuedBatchResponse(jobId = 'job_retry1') {
+  return jsonResponse(
+    {
+      job_id: jobId,
+      status: 'queued',
+      kind: 'videos',
+      total_items: 1,
+      poll_url: `/api/v1/jobs/${jobId}`,
+      created_at: 1,
+      expires_at: 2,
+    },
+    202,
+  );
+}
+
 test('video() sends query param, Idempotency-Key, and normalizes arrays', async () => {
   const seen = [];
   const client = new Subtext({
@@ -48,7 +63,7 @@ test('video() sends query param, Idempotency-Key, and normalizes arrays', async 
   assert.equal(meta.credits_remaining, 98);
 });
 
-test('iteratePlaylist(), iterateChannelVideos(), and iterateSearch() send cursor-only follow-up pages', async () => {
+test('iteratePlaylist(), iterateChannelVideos(), iterateSearch(), and bare cur_v1. cursors', async () => {
   const seen = [];
   const client = new Subtext({
     apiKey: 'stx_test',
@@ -116,6 +131,11 @@ test('iteratePlaylist(), iterateChannelVideos(), and iterateSearch() send cursor
   }
   assert.deepEqual(srIds, ['sr1', 'sr2']);
 
+  // Bare cur_v1. cursor strings as first argument forward cleanly as cursor param.
+  await client.playlist('cur_v1.bare_pl', { limit: 5 });
+  await client.channelVideos('cur_v1.bare_ch');
+  await client.search('cur_v1.bare_sr');
+
   assert.deepEqual(seen, [
     { path: '/api/v1/playlist', params: { playlist: 'PL1234567890', limit: '10' } },
     { path: '/api/v1/playlist', params: { cursor: 'cur_v1.pl_next', limit: '10' } },
@@ -132,6 +152,9 @@ test('iteratePlaylist(), iterateChannelVideos(), and iterateSearch() send cursor
       },
     },
     { path: '/api/v1/search', params: { cursor: 'cur_v1.sr_next' } },
+    { path: '/api/v1/playlist', params: { cursor: 'cur_v1.bare_pl', limit: '5' } },
+    { path: '/api/v1/channel/videos', params: { cursor: 'cur_v1.bare_ch' } },
+    { path: '/api/v1/search', params: { cursor: 'cur_v1.bare_sr' } },
   ]);
 });
 
@@ -172,7 +195,7 @@ test('resolveChannel() and channelLatest() hit exact endpoints', async () => {
   assert.deepEqual(paths, ['/api/v1/channel/resolve', '/api/v1/channel/latest']);
 });
 
-test('batchTranscripts(), job(), and waitForJob() send POST JSON and poll to completion', async () => {
+test('batchTranscripts() supports videos, playlist, and channel payloads and waitForJob() polls to completion', async () => {
   const requests = [];
   let polls = 0;
   const client = new Subtext({
@@ -181,18 +204,7 @@ test('batchTranscripts(), job(), and waitForJob() send POST JSON and poll to com
       requests.push({ url: String(url), method: init.method, headers: init.headers, body: init.body });
       const parsed = new URL(String(url));
       if (init.method === 'POST' && parsed.pathname === '/api/v1/transcript/batch') {
-        return jsonResponse(
-          {
-            job_id: 'job_01example',
-            status: 'queued',
-            kind: 'videos',
-            total_items: 2,
-            poll_url: '/api/v1/jobs/job_01example',
-            created_at: 1797392900,
-            expires_at: 1797479300,
-          },
-          202,
-        );
+        return queuedBatchResponse('job_01example');
       }
       polls++;
       const status = polls === 1 ? 'running' : 'completed';
@@ -235,7 +247,7 @@ test('batchTranscripts(), job(), and waitForJob() send POST JSON and poll to com
     format: 'text',
     timestamps: true,
     lang: 'en',
-    webhookUrl: 'https://hooks.example.com/subtext',
+    webhookUrl: 'HTTPS://hooks.example.com/subtext',
     idempotencyKey: 'batch-1',
   });
   assert.equal(created.job_id, 'job_01example');
@@ -247,7 +259,22 @@ test('batchTranscripts(), job(), and waitForJob() send POST JSON and poll to com
     videos: ['dQw4w9WgXcQ', 'arj7oStGLkU'],
     lang: 'en',
     timestamps: true,
-    webhook_url: 'https://hooks.example.com/subtext',
+    webhook_url: 'HTTPS://hooks.example.com/subtext',
+  });
+
+  // Playlist and channel source defaults (`limit: 20`, `tab: 'videos'`)
+  await client.batchTranscripts({ playlist: 'PL1234567890' });
+  assert.deepEqual(JSON.parse(requests[1].body), {
+    format: 'json',
+    limit: 20,
+    playlist: 'PL1234567890',
+  });
+  await client.batchTranscripts({ channel: '@3blue1brown', tab: 'shorts', limit: 10 });
+  assert.deepEqual(JSON.parse(requests[2].body), {
+    format: 'json',
+    limit: 10,
+    channel: '@3blue1brown',
+    tab: 'shorts',
   });
 
   const done = await client.waitForJob('job_01example', { pollIntervalMs: 5, timeoutMs: 2000 });
@@ -257,12 +284,48 @@ test('batchTranscripts(), job(), and waitForJob() send POST JSON and poll to com
   assert.equal(polls, 2);
 });
 
-test('waitForJob() throws timeout error and respects AbortSignal', async () => {
-  const client = new Subtext({
+test('waitForJob() enforces strict deadline over hanging fetch, Retry-After sleeps, and mid-sleep abort', async () => {
+  // 1. Hanging fetch that settles only on abort
+  const hangingClient = new Subtext({
+    apiKey: 'stx_key',
+    timeoutMs: 60_000,
+    maxRetries: 2,
+    fetch: async (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      }),
+  });
+  const t0 = Date.now();
+  await assert.rejects(
+    () => hangingClient.waitForJob('job_hang1', { pollIntervalMs: 10, timeoutMs: 40 }),
+    (err) => err instanceof SubtextError && err.code === 'timeout' && err.status === 504 && err.retryable === true,
+  );
+  assert.ok(Date.now() - t0 < 500, 'waitForJob overran hanging fetch deadline');
+
+  // 2. 429 with Retry-After: 30 must still abort at waitForJob timeoutMs
+  const retryAfterClient = new Subtext({
+    apiKey: 'stx_key',
+    maxRetries: 2,
+    fetch: async () =>
+      jsonResponse(
+        { error: { code: 'rate_limited', message: 'Slow down', retryable: true } },
+        429,
+        { 'retry-after': '30' },
+      ),
+  });
+  const t1 = Date.now();
+  await assert.rejects(
+    () => retryAfterClient.waitForJob('job_429', { pollIntervalMs: 10, timeoutMs: 40 }),
+    (err) => err instanceof SubtextError && err.code === 'timeout' && err.status === 504,
+  );
+  assert.ok(Date.now() - t1 < 500, 'waitForJob overran Retry-After sleep deadline');
+
+  // 3. Aborting mid-sleep during polling rejects with caller abort reason
+  const sleepingClient = new Subtext({
     apiKey: 'stx_key',
     fetch: async () =>
       jsonResponse({
-        job_id: 'job_slow1',
+        job_id: 'job_abort1',
         kind: 'videos',
         status: 'running',
         total_items: 1,
@@ -278,56 +341,84 @@ test('waitForJob() throws timeout error and respects AbortSignal', async () => {
         results: [],
       }),
   });
-
-  await assert.rejects(
-    () => client.waitForJob('job_slow1', { pollIntervalMs: 5, timeoutMs: 25 }),
-    (err) => err instanceof SubtextError && err.code === 'timeout' && err.status === 504 && err.retryable === true,
-  );
-
   const ac = new AbortController();
-  ac.abort(new Error('cancelled-by-user'));
+  setTimeout(() => ac.abort(new Error('mid-sleep-cancel')), 20);
   await assert.rejects(
-    () => client.waitForJob('job_slow1', { pollIntervalMs: 5, timeoutMs: 1000, signal: ac.signal }),
-    /cancelled-by-user/,
+    () => sleepingClient.waitForJob('job_abort1', { pollIntervalMs: 500, timeoutMs: 5000, signal: ac.signal }),
+    /mid-sleep-cancel/,
   );
 });
 
-test('POST batch retry safety avoids duplicate batch creation without idempotencyKey', async () => {
-  let attempts = 0;
-  const flakyFetch = async (_url, init) => {
-    attempts++;
-    assert.equal(init.method, 'POST');
-    if (attempts === 1) {
-      throw new TypeError('connection dropped');
-    }
-    return jsonResponse(
-      {
-        job_id: 'job_retry1',
-        status: 'queued',
-        kind: 'videos',
-        total_items: 1,
-        poll_url: '/api/v1/jobs/job_retry1',
-        created_at: 1,
-        expires_at: 2,
-      },
-      202,
-    );
-  };
+test('POST batch HTTP & network retry matrix enforces idempotency safety', async () => {
+  const cases = [
+    // Without key: 500/502/504 and generic non-JSON proxy 503 make 1 attempt.
+    { status: 500, body: JSON.stringify({ error: { code: 'internal_error', message: 'boom', retryable: true } }), key: undefined, expectedAttempts: 1, ok: false },
+    { status: 502, body: 'Bad Gateway', key: undefined, expectedAttempts: 1, ok: false },
+    { status: 504, body: JSON.stringify({ error: { code: 'timeout', message: 'timeout', retryable: true } }), key: undefined, expectedAttempts: 1, ok: false },
+    { status: 503, body: 'Service Unavailable (proxy)', key: undefined, expectedAttempts: 1, ok: false },
+    // Without key: explicit pre-commit 429 rate_limited and 503 busy DO retry.
+    { status: 429, body: JSON.stringify({ error: { code: 'rate_limited', message: 'slow', retryable: true } }), key: undefined, expectedAttempts: 2, ok: true },
+    { status: 503, body: JSON.stringify({ error: { code: 'busy', message: 'db busy', retryable: true } }), key: undefined, expectedAttempts: 2, ok: true },
+    // With key: 500/502/503/504 all retry safely with identical key & body.
+    { status: 500, body: JSON.stringify({ error: { code: 'internal_error', message: 'boom', retryable: true } }), key: 'k-500', expectedAttempts: 2, ok: true },
+    { status: 502, body: 'Bad Gateway', key: 'k-502', expectedAttempts: 2, ok: true },
+    { status: 503, body: 'Service Unavailable (proxy)', key: 'k-503', expectedAttempts: 2, ok: true },
+    { status: 504, body: JSON.stringify({ error: { code: 'timeout', message: 'timeout', retryable: true } }), key: 'k-504', expectedAttempts: 2, ok: true },
+  ];
 
-  const client = new Subtext({ apiKey: 'stx_key', maxRetries: 2, fetch: flakyFetch });
+  for (const c of cases) {
+    let attempts = 0;
+    const seenKeys = [];
+    const seenBodies = [];
+    const client = new Subtext({
+      apiKey: 'stx_key',
+      maxRetries: 2,
+      fetch: async (_url, init) => {
+        attempts++;
+        assert.equal(init.method, 'POST');
+        seenKeys.push(init.headers['Idempotency-Key']);
+        seenBodies.push(init.body);
+        if (attempts === 1) {
+          return new Response(c.body, { status: c.status, headers: { 'retry-after': '0' } });
+        }
+        return queuedBatchResponse();
+      },
+    });
+    if (c.ok) {
+      const res = await client.batchTranscripts({ videos: ['dQw4w9WgXcQ'], idempotencyKey: c.key });
+      assert.equal(res.job_id, 'job_retry1');
+    } else {
+      await assert.rejects(() => client.batchTranscripts({ videos: ['dQw4w9WgXcQ'], idempotencyKey: c.key }), SubtextError);
+    }
+    assert.equal(attempts, c.expectedAttempts, `status=${c.status} key=${c.key}`);
+    if (c.expectedAttempts === 2 && c.key) {
+      assert.deepEqual(seenKeys, [c.key, c.key]);
+      assert.equal(seenBodies[0], seenBodies[1]);
+    }
+  }
+
+  // Network drop: no retry without key, retry with key.
+  let netAttempts = 0;
+  const flakyFetch = async (_url, init) => {
+    netAttempts++;
+    assert.equal(init.method, 'POST');
+    if (netAttempts === 1) throw new TypeError('connection dropped');
+    return queuedBatchResponse();
+  };
+  const netClient = new Subtext({ apiKey: 'stx_key', maxRetries: 2, fetch: flakyFetch });
   await assert.rejects(
-    () => client.batchTranscripts({ videos: ['dQw4w9WgXcQ'] }),
+    () => netClient.batchTranscripts({ videos: ['dQw4w9WgXcQ'] }),
     (err) => err instanceof SubtextError && err.code === 'network_error',
   );
-  assert.equal(attempts, 1);
+  assert.equal(netAttempts, 1);
 
-  attempts = 0;
-  const created = await client.batchTranscripts({
+  netAttempts = 0;
+  const created = await netClient.batchTranscripts({
     videos: ['dQw4w9WgXcQ'],
     idempotencyKey: 'safe-batch-1',
   });
   assert.equal(created.job_id, 'job_retry1');
-  assert.equal(attempts, 2);
+  assert.equal(netAttempts, 2);
 });
 
 test('client-side validation rejects invalid discovery and batch inputs before fetch', async () => {
@@ -358,9 +449,22 @@ test('client-side validation rejects invalid discovery and batch inputs before f
     () => client.batchTranscripts({ playlist: 'PL1234567890', webhookUrl: 'http://insecure.example.com/hook' }),
     SubtextError,
   );
+  await assert.rejects(
+    () => client.batchTranscripts({ playlist: 'PL1234567890', webhookUrl: 'https://' }),
+    SubtextError,
+  );
+  await assert.rejects(
+    () => client.batchTranscripts({ playlist: 'PL1234567890', webhookUrl: /** @type {any} */ (null) }),
+    SubtextError,
+  );
+  await assert.rejects(
+    () => client.batchTranscripts({ videos: ['dQw4w9WgXcQ'], idempotencyKey: '   ' }),
+    SubtextError,
+  );
   await assert.rejects(() => client.job('../etc'), SubtextError);
   await assert.rejects(() => client.job('job_01example', { limit: 51 }), SubtextError);
   await assert.rejects(() => client.job('job_01example', { offset: -1 }), SubtextError);
+  await assert.rejects(() => client.waitForJob('job_01example', { pollIntervalMs: 0 }), SubtextError);
   await assert.rejects(() => client.waitForJob('job_01example', { pollIntervalMs: -1 }), SubtextError);
   await assert.rejects(() => client.waitForJob('job_01example', { timeoutMs: 0 }), SubtextError);
 

@@ -38,7 +38,8 @@ const DEFAULT_BASE_URL = 'https://subtextapi.com';
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_RETRIES = 2;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
-const SAFE_POST_RETRY_CODES = new Set(['rate_limited', 'busy', 'source_unavailable']);
+const SAFE_POST_RETRY_CODES = new Set(['rate_limited', 'busy']);
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const JOB_ID_RE = /^[A-Za-z0-9_.:-]{4,64}$/;
 const CURSOR_PREFIX = 'cur_v1.';
@@ -77,6 +78,7 @@ function parseOptionalInt(header: string | null): number | undefined {
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve();
+  const capped = Math.min(ms, MAX_TIMEOUT_MS);
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason ?? new Error('Request aborted'));
@@ -85,7 +87,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
       resolve();
-    }, ms);
+    }, capped);
     const onAbort = () => {
       clearTimeout(timer);
       reject(signal?.reason ?? new Error('Request aborted'));
@@ -298,15 +300,32 @@ function buildBatchPayload(options: BatchTranscriptsOptions): {
   if (options.lang?.trim()) payload.lang = options.lang.trim();
   if (options.translate?.trim()) payload.translate = options.translate.trim();
   if (options.timestamps === true) payload.timestamps = true;
-  if (options.webhookUrl !== undefined && options.webhookUrl.trim()) {
+  if (options.webhookUrl !== undefined) {
+    if (typeof options.webhookUrl !== 'string' || !options.webhookUrl.trim()) {
+      throw invalidParam('webhookUrl must be a valid https:// URL', 'webhook_url');
+    }
     const wh = options.webhookUrl.trim();
-    if (!wh.startsWith('https://')) {
-      throw invalidParam('webhookUrl must start with https://', 'webhook_url');
+    let parsed: URL;
+    try {
+      parsed = new URL(wh);
+    } catch {
+      throw invalidParam('webhookUrl must be a valid https:// URL', 'webhook_url');
+    }
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      throw invalidParam('webhookUrl must be a valid https:// URL with a host', 'webhook_url');
     }
     payload.webhook_url = wh;
   }
 
-  return { payload, headers: idempotencyHeaders(options.idempotencyKey) };
+  const headers: Record<string, string> = {};
+  if (options.idempotencyKey !== undefined) {
+    if (typeof options.idempotencyKey !== 'string' || !options.idempotencyKey.trim()) {
+      throw invalidParam('idempotencyKey must be non-empty when provided', 'Idempotency-Key');
+    }
+    headers['Idempotency-Key'] = validateIdempotencyKey(options.idempotencyKey);
+  }
+
+  return { payload, headers };
 }
 
 function canRetryHttpError(error: SubtextError, method: 'GET' | 'POST', hasIdempotencyKey: boolean): boolean {
@@ -706,31 +725,63 @@ export class Subtext {
   /** Poll `job()` until status is `'completed'` or `'failed'`, throwing a `timeout` `SubtextError` on expiry. */
   async waitForJob(jobId: string, options: WaitForJobOptions = {}): Promise<BatchJob> {
     const pollIntervalMs = options.pollIntervalMs ?? 2_000;
-    if (typeof pollIntervalMs !== 'number' || !Number.isFinite(pollIntervalMs) || pollIntervalMs < 0) {
-      throw invalidParam('pollIntervalMs must be a finite number >= 0', 'pollIntervalMs');
+    if (typeof pollIntervalMs !== 'number' || !Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) {
+      throw invalidParam('pollIntervalMs must be a finite number > 0', 'pollIntervalMs');
     }
     const timeoutMs = options.timeoutMs ?? 300_000;
     if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       throw invalidParam('timeoutMs must be a finite number > 0', 'timeoutMs');
     }
+    const callerSignal = options.signal;
+    if (callerSignal?.aborted) {
+      throw callerSignal.reason ?? new Error('Request aborted');
+    }
+
+    const waitController = new AbortController();
+    let timedOut = false;
+    let lastStatus = 'unknown';
     const deadline = Date.now() + timeoutMs;
-    while (true) {
-      const current = await this.job(jobId, {
-        limit: options.limit,
-        offset: options.offset,
-        signal: options.signal,
-      });
-      if (current.status === 'completed' || current.status === 'failed') {
-        return current;
+    const deadlineTimer = setTimeout(() => {
+      timedOut = true;
+      waitController.abort(new Error('Batch job wait timed out'));
+    }, Math.min(timeoutMs, MAX_TIMEOUT_MS));
+    const onCallerAbort = () => waitController.abort(callerSignal?.reason);
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    try {
+      while (true) {
+        const current = await this.job(jobId, {
+          limit: options.limit,
+          offset: options.offset,
+          signal: waitController.signal,
+        });
+        lastStatus = current.status;
+        if (current.status === 'completed' || current.status === 'failed') {
+          return current;
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          throw new SubtextError(
+            `Timed out waiting for batch job ${jobId} (last status: ${current.status})`,
+            { code: 'timeout', status: 504, retryable: true },
+          );
+        }
+        await sleep(Math.min(pollIntervalMs, remaining), waitController.signal);
       }
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
+    } catch (err) {
+      if (callerSignal?.aborted) {
+        throw callerSignal.reason ?? err;
+      }
+      if (timedOut) {
         throw new SubtextError(
-          `Timed out waiting for batch job ${jobId} (last status: ${current.status})`,
-          { code: 'timeout', status: 504, retryable: true },
+          `Timed out waiting for batch job ${jobId} (last status: ${lastStatus})`,
+          { code: 'timeout', status: 504, retryable: true, raw: err },
         );
       }
-      await sleep(Math.min(pollIntervalMs, remaining), options.signal);
+      throw err;
+    } finally {
+      clearTimeout(deadlineTimer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
     }
   }
 
@@ -847,7 +898,7 @@ export class Subtext {
           ? setTimeout(() => {
               timedOut = true;
               controller.abort(new Error('Request timed out'));
-            }, this.timeoutMs)
+            }, Math.min(this.timeoutMs, MAX_TIMEOUT_MS))
           : undefined;
       const onCallerAbort = () => controller.abort(callerSignal?.reason);
       if (callerSignal) {

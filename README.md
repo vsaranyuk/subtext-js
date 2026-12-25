@@ -54,7 +54,7 @@ const latest = await subtext.channelLatest('@3blue1brown'); // 0 credits (RSS)
 const created = await subtext.batchTranscripts({
   videos: ['dQw4w9WgXcQ', 'arj7oStGLkU'],
   format: 'md',
-  idempotencyKey: 'batch-demo-1',
+  idempotencyKey: 'batch-2026-12-25-run-1', // unique per logical batch; reuse only when retrying
 });
 const done = await subtext.waitForJob(created.job_id);
 console.log(done.status, done.completed_items, done.credits_charged);
@@ -90,7 +90,7 @@ console.log(account.credits_remaining);
 
 ## Error handling and retries
 
-By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch`, ambiguous network errors and `500`/`502`/`504` responses are only retried when `idempotencyKey` is provided (preventing duplicate batch jobs on dropped connections). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
+By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate batch jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
 
 Refused calls (`no_captions`, `language_not_available`, `comments_disabled`, `video_unavailable`) cost 0 credits and throw `SubtextError`:
 
