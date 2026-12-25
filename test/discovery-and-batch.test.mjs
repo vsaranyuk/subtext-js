@@ -454,6 +454,14 @@ test('client-side validation rejects invalid discovery and batch inputs before f
     SubtextError,
   );
   await assert.rejects(
+    () => client.batchTranscripts({ playlist: 'PL1234567890', webhookUrl: 'https:///hook' }),
+    SubtextError,
+  );
+  await assert.rejects(
+    () => client.batchTranscripts({ playlist: 'PL1234567890', webhookUrl: 'https:hooks.example.com/x' }),
+    SubtextError,
+  );
+  await assert.rejects(
     () => client.batchTranscripts({ playlist: 'PL1234567890', webhookUrl: /** @type {any} */ (null) }),
     SubtextError,
   );

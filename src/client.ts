@@ -305,6 +305,9 @@ function buildBatchPayload(options: BatchTranscriptsOptions): {
       throw invalidParam('webhookUrl must be a valid https:// URL', 'webhook_url');
     }
     const wh = options.webhookUrl.trim();
+    if (!/^https:\/\/[^/\\?#\s]/i.test(wh)) {
+      throw invalidParam('webhookUrl must be a valid https:// URL with a host', 'webhook_url');
+    }
     let parsed: URL;
     try {
       parsed = new URL(wh);
