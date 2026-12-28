@@ -62,7 +62,8 @@ test('the package version reaches the server as User-Agent through native fetch'
 
 for (const [name, globals] of [
   ['Deno', { process: undefined, Deno: { version: { deno: '2.0.0' } } }],
-  ['Cloudflare Workers', { process: undefined, navigator: { userAgent: 'Cloudflare-Workers' } }],
+  // WebSocketPair is there with every compatibility date and flag; navigator is not.
+  ['Cloudflare Workers', { process: undefined, navigator: undefined, WebSocketPair: class {} }],
   ['Vercel Edge', { process: { env: {} }, EdgeRuntime: 'edge-runtime' }],
 ]) {
   test(`${name} sends the SDK User-Agent`, async () => {
@@ -77,6 +78,7 @@ for (const [name, globals] of [
   ['a bundled page with a process shim', { process: { env: {}, versions: {} }, document: {} }],
   ['a browser web worker', { process: undefined, navigator: { userAgent: 'Mozilla/5.0' } }],
   ['an Electron page with Node access', { document: {} }],
+  ['a browser worker with a full process shim or Electron Node access', { importScripts() {} }],
 ]) {
   test(`${name} does not send User-Agent`, async () => {
     const headers = await withGlobals(globals, sentHeaders);

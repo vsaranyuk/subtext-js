@@ -10,16 +10,19 @@ const VERSION = '1.1.1';
 export function sdkUserAgent(): string | undefined {
   const g = globalThis as {
     document?: unknown;
+    importScripts?: unknown;
     process?: { versions?: { node?: string } };
     Deno?: unknown;
     EdgeRuntime?: unknown;
-    navigator?: { userAgent?: string };
+    WebSocketPair?: unknown;
   };
   if (g.document !== undefined) return undefined;
+  // `importScripts` marks a browser worker, where `process` is a bundler shim or Electron's.
+  const isNode = Boolean(g.process?.versions?.node) && g.importScripts === undefined;
   const isServer =
-    Boolean(g.process?.versions?.node) || // Node.js, Bun
+    isNode || // Node.js, Bun
     g.Deno !== undefined ||
     g.EdgeRuntime !== undefined || // Vercel Edge
-    g.navigator?.userAgent === 'Cloudflare-Workers';
+    g.WebSocketPair !== undefined; // Cloudflare Workers
   return isServer ? `subtextapi-js/${VERSION}` : undefined;
 }
