@@ -33,6 +33,7 @@ import type {
   VideoOptions,
   WaitForJobOptions,
 } from './types.js';
+import { sdkUserAgent } from './user-agent.js';
 
 const DEFAULT_BASE_URL = 'https://subtextapi.com';
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -888,6 +889,10 @@ export class Subtext {
       Accept: accept,
       ...extraHeaders,
     };
+    const userAgent = sdkUserAgent();
+    if (userAgent) {
+      headers['User-Agent'] = userAgent;
+    }
     if (this.apiKey) {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
