@@ -143,6 +143,6 @@ console.log(tx.text); // plain text; use transcriptText(..., { format: 'md' }) f
 
 ## Search results
 
-Shorts use `type="shorts"` and return `kind="video"` cards. Duration and author can be missing on Shorts shelves (0 and empty string). The `subtitles` filter asks YouTube for captioned videos. It cannot guarantee transcript access. Language and region set the YouTube interface locale, not the spoken language.
+Pass `{ type: 'shorts' }` to receive cards with `kind: 'video'`. Duration and author can be missing on Shorts shelves (0 and empty string). The `subtitles` filter asks YouTube for captioned videos. It cannot guarantee transcript access. Language and region set the YouTube interface locale, not the spoken language.
 
-Request speech snippets and chapters independently on the first page. Each match has `text`, `source`, `start_seconds` and a timestamped `url`. Chapters have `title`, `start` in seconds and `time_text`. Both collections can be empty. The cursor carries the original options. YouTube treats date and popularity as preferences, so strict order is not guaranteed.
+Request speech snippets and chapters independently on the first page. Each match has `text`, `source`, `start_seconds` and a timestamped `url`. Chapters have `title`, `start` in seconds and `time_text`. Both collections can be empty. English and Russian caption labels are recognized. Other labels yield `source` of `unknown`. Regional language codes such as `zh-TW` and `es-419` are accepted. The cursor carries the original options. YouTube treats date and popularity as preferences, so strict order is not guaranteed.

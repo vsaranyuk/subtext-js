@@ -659,7 +659,7 @@ export class Subtext {
       throw invalidParam('Pass search options on the first page only', 'cursor');
     }
     if (options.language !== undefined) {
-      if (!/^[a-z]{2,3}$/i.test(options.language)) throw invalidParam('Invalid language', 'language');
+      if (!/^[a-z]{2,3}(?:-(?:[a-z]{2}|[0-9]{3}))?$/i.test(options.language)) throw invalidParam('Invalid language', 'language');
       params.set('language', options.language);
     }
     if (options.region !== undefined) {

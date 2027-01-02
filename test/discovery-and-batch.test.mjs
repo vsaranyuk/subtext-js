@@ -507,3 +507,21 @@ test('Shorts, caption matches and chapters persist through cursor pagination', a
   ]);
   await assert.rejects(client.search('pizza', { type: 'channel', subtitles: true }), SubtextError);
 });
+
+test('Search validates regional languages, regions and cursor-only requests', async () => {
+  const seen = [];
+  const client = new Subtext({
+    apiKey: 'stx_test',
+    fetch: async (url) => {
+      seen.push(new URL(url).searchParams.get('language'));
+      return jsonResponse({ items: [] });
+    },
+  });
+  for (const language of ['zh-TW', 'es-419']) {
+    await client.search('pizza', { language });
+  }
+  await assert.rejects(client.search('pizza', { language: 'en-!' }), SubtextError);
+  await assert.rejects(client.search('pizza', { region: 'USA' }), SubtextError);
+  await assert.rejects(client.search({ cursor: 'cur_v1.more', includeMatches: true }), SubtextError);
+  assert.deepEqual(seen, ['zh-TW', 'es-419']);
+});

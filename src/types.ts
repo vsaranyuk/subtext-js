@@ -145,7 +145,7 @@ export interface SearchOptions extends RequestOptions {
   subtitles?: boolean;
   includeMatches?: boolean;
   includeChapters?: boolean;
-  /** YouTube interface language (2 or 3 letters). */
+  /** YouTube interface language, e.g. en, zh-TW or es-419. */
   language?: string;
   /** Two-letter country code. */
   region?: string;
