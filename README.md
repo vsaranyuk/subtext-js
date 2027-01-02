@@ -146,3 +146,20 @@ console.log(tx.text); // plain text; use transcriptText(..., { format: 'md' }) f
 Pass `{ type: 'shorts' }` to receive cards with `kind: 'video'`. Duration and author can be missing on Shorts shelves (0 and empty string). The `subtitles` filter asks YouTube for captioned videos. It cannot guarantee transcript access. Language and region set the YouTube interface locale, not the spoken language.
 
 Request speech snippets and chapters independently on the first page. Each match has `text`, `source`, `start_seconds` and a timestamped `url`. Chapters have `title`, `start` in seconds and `time_text`. Both collections can be empty. English and Russian caption labels are recognized. Other labels yield `source` of `unknown`. Regional language codes such as `zh-TW` and `es-419` are accepted. The cursor carries the original options. YouTube treats date and popularity as preferences, so strict order is not guaranteed.
+
+### Filter and rank video or Shorts results
+
+Each new search contacts YouTube. Reuse `idempotencyKey` only to retry the same request. Each page costs one credit, including pages where all cards were filtered out. A page can be empty and still have a cursor. Pass options on the first request only.
+
+```ts
+for await (const page of subtext.iterateSearch('git rebase', {
+  minDuration: 60, maxDuration: 900, minViews: 100, excludeLive: true,
+  deduplicate: true, compact: true, chaptersLimit: 2, maxPages: 3,
+})) {
+  console.log(page.stats, page.items);
+}
+```
+
+`minDuration` and `maxDuration` are inclusive seconds. `minViews` and `maxViews` require exact counts. `channelId` matches a UC identifier and `excludeLive` keeps known non-live videos. Required unknowns are excluded. The page's `stats` reports received, returned, unknown, filtered and duplicate counts. Exact `view_count`, `channel_id` and `is_live` can be missing. Count parsing supports English and Russian labels.
+
+`deduplicate` remembers the last 128 returned IDs in the cursor. The SDK iterator also suppresses repeats across its entire run. `compact` selects up to one speech match and three relevant chapters per video. Use `matchesLimit` or `chaptersLimit` (1–20) to request ranked excerpts independently. Compare the returned arrays with `matches_count` and `chapters_count`. Compact responses target 12 KiB and keep all cards even if the target is exceeded. Check `stats.budget_trimmed` and `stats.over_budget`. The SDK maps omitted display strings to empty strings and unknown duration to zero.

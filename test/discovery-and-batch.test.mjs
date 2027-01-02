@@ -525,3 +525,29 @@ test('Search validates regional languages, regions and cursor-only requests', as
   await assert.rejects(client.search({ cursor: 'cur_v1.more', includeMatches: true }), SubtextError);
   assert.deepEqual(seen, ['zh-TW', 'es-419']);
 });
+
+test('Quality filters and compact search stay on the first request', async () => {
+  const seen = [];
+  const client = new Subtext({ apiKey: 'stx_test', fetch: async (url) => {
+    seen.push(Object.fromEntries(new URL(url).searchParams));
+    return jsonResponse({ items: [{ kind: 'video', video_id: 'abc12345678', duration: null, view_count: 0 }],
+      stats: { unknown: 1 }, has_more: seen.length === 1, next_cursor: 'cur_v1.more' });
+  } });
+  for await (const page of client.iterateSearch('git', { compact: true, deduplicate: true, excludeLive: true,
+    minDuration: 2, maxDuration: 900, minViews: 0, maxViews: 10, chaptersLimit: 3, matchesLimit: 1 })) {
+    assert.equal(page.stats.unknown, 1);
+    if (seen.length === 2) {
+      assert.equal(page.stats.duplicates, 1);
+      assert.deepEqual(page.items, []);
+      continue;
+    }
+    assert.equal(page.items[0].duration, 0);
+    assert.equal(page.items[0].view_count, 0);
+  }
+  assert.deepEqual(seen, [{ q: 'git', compact: 'true', deduplicate: 'true', exclude_live: 'true',
+    min_duration: '2', max_duration: '900', min_views: '0', max_views: '10', chapters_limit: '3',
+    matches_limit: '1' }, { cursor: 'cur_v1.more' }]);
+  await assert.rejects(client.search('git', { minViews: 4, maxViews: 3 }), SubtextError);
+  await assert.rejects(client.search('git', { chaptersLimit: 0 }), SubtextError);
+  assert.equal(seen.length, 2);
+});
