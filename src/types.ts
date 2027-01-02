@@ -145,6 +145,16 @@ export interface SearchOptions extends RequestOptions {
   subtitles?: boolean;
   includeMatches?: boolean;
   includeChapters?: boolean;
+  minDuration?: number;
+  maxDuration?: number;
+  minViews?: number;
+  maxViews?: number;
+  channelId?: string;
+  excludeLive?: boolean;
+  deduplicate?: boolean;
+  compact?: boolean;
+  chaptersLimit?: number;
+  matchesLimit?: number;
   /** YouTube interface language, e.g. en, zh-TW or es-419. */
   language?: string;
   /** Two-letter country code. */
@@ -423,6 +433,11 @@ export interface SearchMatch {
 }
 
 export interface SearchVideoItem {
+  view_count?: number | null;
+  is_live?: boolean | null;
+  channel_id?: string | null;
+  matches_count?: number;
+  chapters_count?: number;
   matches?: SearchMatch[];
   chapters?: Chapter[];
   kind: 'video';
@@ -461,7 +476,19 @@ export interface SearchPlaylistItem {
 
 export type SearchItem = SearchVideoItem | SearchChannelItem | SearchPlaylistItem;
 
+export interface SearchStats {
+  received: number;
+  returned: number;
+  unknown: number;
+  filtered: number;
+  duplicates: number;
+  history_trimmed: boolean;
+  budget_trimmed?: boolean;
+  over_budget?: boolean;
+}
+
 export interface SearchPage {
+  stats?: SearchStats;
   query: string;
   type: SearchType;
   items: SearchItem[];

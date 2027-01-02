@@ -96,7 +96,7 @@ console.log(account.credits_remaining);
 
 On server runtimes (Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge) requests carry `User-Agent: subtextapi-js/<version>`. Browsers keep their own.
 
-By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate batch jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
+By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls (except unkeyed search) up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate batch jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
 
 Refused calls (`no_captions`, `language_not_available`, `comments_disabled`, `video_unavailable`) cost 0 credits and throw `SubtextError`:
 
@@ -146,3 +146,20 @@ console.log(tx.text); // plain text; use transcriptText(..., { format: 'md' }) f
 Pass `{ type: 'shorts' }` to receive cards with `kind: 'video'`. Duration and author can be missing on Shorts shelves (0 and empty string). The `subtitles` filter asks YouTube for captioned videos. It cannot guarantee transcript access. Language and region set the YouTube interface locale, not the spoken language.
 
 Request speech snippets and chapters independently on the first page. Each match has `text`, `source`, `start_seconds` and a timestamped `url`. Chapters have `title`, `start` in seconds and `time_text`. Both collections can be empty. English and Russian caption labels are recognized. Other labels yield `source` of `unknown`. Regional language codes such as `zh-TW` and `es-419` are accepted. The cursor carries the original options. YouTube treats date and popularity as preferences, so strict order is not guaranteed.
+
+### Filter and rank video or Shorts results
+
+Each new search contacts YouTube. Without an idempotency key, search retries only explicit rate-limit or busy rejections. Network failures may occur after billing. Supply a unique key per page for safe automatic retries. Reuse `idempotencyKey` only to retry the same request. Each page costs one credit, including pages where all cards were filtered out. A page can be empty and still have a cursor. Pass options on the first request only.
+
+```ts
+for await (const page of subtext.iterateSearch('git rebase', {
+  minDuration: 60, maxDuration: 900, minViews: 100, excludeLive: true,
+  deduplicate: true, compact: true, chaptersLimit: 2, maxPages: 3,
+})) {
+  console.log(page.stats, page.items);
+}
+```
+
+`minDuration` and `maxDuration` are inclusive seconds. `minViews` and `maxViews` require exact counts. `channelId` matches a UC identifier and `excludeLive` keeps known non-live videos. Required unknowns are excluded. The page's `stats` reports received, returned, unknown, filtered and duplicate counts. Exact `view_count`, `channel_id` and `is_live` can be missing. Verified count labels include English, Russian, Spanish, German, French and Traditional Chinese. Shorts shelves can lack exact counts or channel IDs.
+
+`deduplicate` remembers the last 128 returned IDs in the cursor. The SDK iterator also suppresses repeats across its entire run. `compact` selects up to one speech match and three relevant chapters per video. Use `matchesLimit` or `chaptersLimit` (1–20) to request ranked excerpts independently. Compare the returned arrays with `matches_count` and `chapters_count`. Compact responses target 12 KiB and keep all cards even if the target is exceeded. Check `stats.budget_trimmed` and `stats.over_budget`. The SDK maps omitted display strings to empty strings and unknown duration to zero.

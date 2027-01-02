@@ -39,7 +39,7 @@ const DEFAULT_BASE_URL = 'https://subtextapi.com';
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_RETRIES = 2;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
-const SAFE_POST_RETRY_CODES = new Set(['rate_limited', 'busy']);
+const SAFE_RETRY_CODES = new Set(['rate_limited', 'busy']);
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const JOB_ID_RE = /^[A-Za-z0-9_.:-]{4,64}$/;
@@ -332,10 +332,10 @@ function buildBatchPayload(options: BatchTranscriptsOptions): {
   return { payload, headers };
 }
 
-function canRetryHttpError(error: SubtextError, method: 'GET' | 'POST', hasIdempotencyKey: boolean): boolean {
+function canRetryHttpError(error: SubtextError, ambiguousRetrySafe: boolean): boolean {
   if (!error.retryable) return false;
-  if (method === 'POST' && !hasIdempotencyKey) {
-    return (error.status === 429 || error.status === 503) && SAFE_POST_RETRY_CODES.has(error.code);
+  if (!ambiguousRetrySafe) {
+    return (error.status === 429 || error.status === 503) && SAFE_RETRY_CODES.has(error.code);
   }
   return true;
 }
@@ -651,9 +651,42 @@ export class Subtext {
       }
       params.set('q', primary);
     }
-    const extras = options.subtitles || options.includeMatches || options.includeChapters;
+    let quality = false;
+    for (const [name, value] of [
+      ['min_duration', options.minDuration],
+      ['max_duration', options.maxDuration],
+      ['min_views', options.minViews],
+      ['max_views', options.maxViews],
+      ['chapters_limit', options.chaptersLimit],
+      ['matches_limit', options.matchesLimit],
+    ] as const) {
+      if (value === undefined) continue;
+      const limit = name.endsWith('_limit');
+      if (!Number.isSafeInteger(value) || value < (limit ? 1 : 0) || (limit && value > 20)) {
+        throw invalidParam('Invalid search bound', name);
+      }
+      params.set(name, String(value));
+      quality = true;
+    }
+    for (const [name, low, high] of [
+      ['min_duration', options.minDuration, options.maxDuration],
+      ['min_views', options.minViews, options.maxViews],
+    ] as const) {
+      if (low !== undefined && high !== undefined && low > high) {
+        throw invalidParam('Minimum exceeds maximum', name);
+      }
+    }
+    if (options.channelId !== undefined) {
+      if (!/^UC[A-Za-z0-9_-]{22}$/.test(options.channelId)) throw invalidParam('Invalid channel ID', 'channel_id');
+      params.set('channel_id', options.channelId);
+      quality = true;
+    }
+    if (options.compact) params.set('compact', 'true');
+    if (options.excludeLive) params.set('exclude_live', 'true');
+    if (options.deduplicate) params.set('deduplicate', 'true');
+    const extras = quality || options.compact || options.excludeLive || options.deduplicate || options.subtitles || options.includeMatches || options.includeChapters;
     if (extras && (options.type === 'channel' || options.type === 'playlist')) {
-      throw invalidParam('Caption and chapter options require video or shorts', 'type');
+      throw invalidParam('Video filters and evidence require video or shorts', 'type');
     }
     if (cursor && (extras || options.language !== undefined || options.region !== undefined)) {
       throw invalidParam('Pass search options on the first page only', 'cursor');
@@ -682,7 +715,12 @@ export class Subtext {
     );
     return {
       ...data,
-      items: Array.isArray(data.items) ? data.items : [],
+      items: Array.isArray(data.items) ? data.items.map(item => {
+        if (item.kind !== 'video' || item.thumbnail_url !== undefined) return item;
+        // Restore legacy display defaults omitted on the compact wire format.
+        return Object.assign({ thumbnail_url: '', author_url: '', duration_text: '',
+          published_text: '', view_count_text: '' }, item, { duration: item.duration ?? 0 });
+      }) : [],
       has_more: Boolean(data.has_more),
       next_cursor: data.next_cursor ?? null,
       credits_remaining: data.credits_remaining ?? null,
@@ -697,11 +735,25 @@ export class Subtext {
     const maxPages = validateMaxPages(options.maxPages ?? 5);
     const { maxPages: _ignored, ...rest } = options;
     let page = await this.search(query, rest);
-    yield page;
-    for (let i = 1; i < maxPages; i++) {
-      if (!page.has_more || !page.next_cursor) break;
-      page = await this.search({ cursor: page.next_cursor, signal: options.signal });
+    const seen = new Set<string>();
+    for (let index = 0; index < maxPages; index++) {
+      if (options.deduplicate) {
+        const items = page.items.filter(item => {
+          if (item.kind !== 'video' || !item.video_id) return true;
+          if (seen.has(item.video_id)) return false;
+          seen.add(item.video_id);
+          return true;
+        });
+        const removed = page.items.length - items.length;
+        if (removed) {
+          const stats = page.stats && { ...page.stats, returned: items.length,
+            duplicates: (page.stats.duplicates ?? 0) + removed };
+          page = { ...page, items, stats };
+        }
+      }
       yield page;
+      if (index + 1 === maxPages || !page.has_more || !page.next_cursor) break;
+      page = await this.search({ cursor: page.next_cursor, signal: options.signal });
     }
   }
 
@@ -914,7 +966,8 @@ export class Subtext {
     if (this.apiKey) {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
-    const hasIdempotencyKey = Boolean(headers['Idempotency-Key']);
+    const ambiguousRetrySafe = Boolean(headers['Idempotency-Key']) ||
+      (method !== 'POST' && path !== '/api/v1/search');
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       const controller = new AbortController();
@@ -966,7 +1019,7 @@ export class Subtext {
                 raw: err,
               },
             );
-        if (attempt >= this.maxRetries || (method === 'POST' && !hasIdempotencyKey)) {
+        if (attempt >= this.maxRetries || !ambiguousRetrySafe) {
           throw wrapped;
         }
         await sleep(Math.min(1000 * 2 ** attempt, 10_000), callerSignal);
@@ -983,7 +1036,7 @@ export class Subtext {
       const retryAfter = parseRetryAfterSeconds(response.headers.get('retry-after'));
       const error = this.parseError(response, bodyText, retryAfter);
 
-      const canRetry = attempt < this.maxRetries && canRetryHttpError(error, method, hasIdempotencyKey);
+      const canRetry = attempt < this.maxRetries && canRetryHttpError(error, ambiguousRetrySafe);
       if (!canRetry) {
         throw error;
       }
