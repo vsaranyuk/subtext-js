@@ -96,7 +96,7 @@ console.log(account.credits_remaining);
 
 On server runtimes (Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge) requests carry `User-Agent: subtextapi-js/<version>`. Browsers keep their own.
 
-By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate batch jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
+By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls (except unkeyed search) up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate batch jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
 
 Refused calls (`no_captions`, `language_not_available`, `comments_disabled`, `video_unavailable`) cost 0 credits and throw `SubtextError`:
 
@@ -149,7 +149,7 @@ Request speech snippets and chapters independently on the first page. Each match
 
 ### Filter and rank video or Shorts results
 
-Each new search contacts YouTube. Reuse `idempotencyKey` only to retry the same request. Each page costs one credit, including pages where all cards were filtered out. A page can be empty and still have a cursor. Pass options on the first request only.
+Each new search contacts YouTube. Without an idempotency key, search retries only explicit rate-limit or busy rejections. Network failures may occur after billing. Supply a unique key per page for safe automatic retries. Reuse `idempotencyKey` only to retry the same request. Each page costs one credit, including pages where all cards were filtered out. A page can be empty and still have a cursor. Pass options on the first request only.
 
 ```ts
 for await (const page of subtext.iterateSearch('git rebase', {

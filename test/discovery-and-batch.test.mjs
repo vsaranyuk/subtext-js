@@ -551,3 +551,25 @@ test('Quality filters and compact search stay on the first request', async () =>
   await assert.rejects(client.search('git', { chaptersLimit: 0 }), SubtextError);
   assert.equal(seen.length, 2);
 });
+
+test('Search only retries ambiguous failures with a stable idempotency key', async () => {
+  for (const key of [undefined, 'retry-search']) {
+    for (const failure of ['disconnect', 'gateway', 'busy']) {
+      const attempts = [];
+      const client = new Subtext({ apiKey: 'stx_test', maxRetries: 1, fetch: async (_, init) => {
+        attempts.push(init.headers['Idempotency-Key']);
+        if (attempts.length > 1) return jsonResponse({ items: [] });
+        if (failure === 'disconnect') throw new TypeError('lost response');
+        return jsonResponse({ error: { code: failure, message: 'try again' } }, 503);
+      } });
+      const call = client.search('git', { idempotencyKey: key });
+      if (key || failure === 'busy') {
+        await call;
+        assert.deepEqual(attempts, [key, key]);
+      } else {
+        await assert.rejects(call, SubtextError);
+        assert.deepEqual(attempts, [undefined]);
+      }
+    }
+  }
+});

@@ -39,7 +39,7 @@ const DEFAULT_BASE_URL = 'https://subtextapi.com';
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_RETRIES = 2;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
-const SAFE_POST_RETRY_CODES = new Set(['rate_limited', 'busy']);
+const SAFE_RETRY_CODES = new Set(['rate_limited', 'busy']);
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const JOB_ID_RE = /^[A-Za-z0-9_.:-]{4,64}$/;
@@ -332,10 +332,10 @@ function buildBatchPayload(options: BatchTranscriptsOptions): {
   return { payload, headers };
 }
 
-function canRetryHttpError(error: SubtextError, method: 'GET' | 'POST', hasIdempotencyKey: boolean): boolean {
+function canRetryHttpError(error: SubtextError, ambiguousRetrySafe: boolean): boolean {
   if (!error.retryable) return false;
-  if (method === 'POST' && !hasIdempotencyKey) {
-    return (error.status === 429 || error.status === 503) && SAFE_POST_RETRY_CODES.has(error.code);
+  if (!ambiguousRetrySafe) {
+    return (error.status === 429 || error.status === 503) && SAFE_RETRY_CODES.has(error.code);
   }
   return true;
 }
@@ -966,7 +966,8 @@ export class Subtext {
     if (this.apiKey) {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
-    const hasIdempotencyKey = Boolean(headers['Idempotency-Key']);
+    const ambiguousRetrySafe = Boolean(headers['Idempotency-Key']) ||
+      (method !== 'POST' && path !== '/api/v1/search');
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       const controller = new AbortController();
@@ -1018,7 +1019,7 @@ export class Subtext {
                 raw: err,
               },
             );
-        if (attempt >= this.maxRetries || (method === 'POST' && !hasIdempotencyKey)) {
+        if (attempt >= this.maxRetries || !ambiguousRetrySafe) {
           throw wrapped;
         }
         await sleep(Math.min(1000 * 2 ** attempt, 10_000), callerSignal);
@@ -1035,7 +1036,7 @@ export class Subtext {
       const retryAfter = parseRetryAfterSeconds(response.headers.get('retry-after'));
       const error = this.parseError(response, bodyText, retryAfter);
 
-      const canRetry = attempt < this.maxRetries && canRetryHttpError(error, method, hasIdempotencyKey);
+      const canRetry = attempt < this.maxRetries && canRetryHttpError(error, ambiguousRetrySafe);
       if (!canRetry) {
         throw error;
       }
