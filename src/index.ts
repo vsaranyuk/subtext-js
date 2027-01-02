@@ -11,6 +11,7 @@ export type {
   BatchJobStatus,
   BatchSourceKind,
   BatchTranscriptsOptions,
+  QueueTranscriptOptions,
   ChannelLatest,
   ChannelResolution,
   ChannelTab,

@@ -4,6 +4,7 @@ import type {
   BatchJob,
   BatchJobCreated,
   BatchTranscriptsOptions,
+  QueueTranscriptOptions,
   ChannelLatest,
   ChannelResolution,
   ChannelVideosCursorOptions,
@@ -757,6 +758,28 @@ export class Subtext {
     }
   }
 
+  /** Queue one video. Use the same idempotencyKey when retrying this operation. */
+  async queueTranscript(video: string, options: QueueTranscriptOptions = {}): Promise<BatchJobCreated> {
+    const cleanVideo = validateVideo(video);
+    const { payload, headers } = buildBatchPayload({ ...options, videos: [cleanVideo] });
+    delete payload.videos;
+    payload.video = cleanVideo;
+    return this.requestJsonPost<BatchJobCreated>(
+      '/api/v1/transcript/jobs',
+      payload,
+      headers,
+      options.signal,
+    );
+  }
+
+  /** Cancel a queued single job. The API returns 404 if it cannot be cancelled. */
+  async cancelTranscriptJob(jobId: string, options: RequestOptions = {}): Promise<void> {
+    await this.execute(
+      `/api/v1/transcript/jobs/${encodeURIComponent(validateJobId(jobId))}`,
+      undefined, {}, 'application/json', options.signal, 'DELETE',
+    );
+  }
+
   /** Create an async batch transcript job (`202 Accepted`; 1 credit per succeeded item). */
   async batchTranscripts(options: BatchTranscriptsOptions): Promise<BatchJobCreated> {
     const { payload, headers } = buildBatchPayload(options);
@@ -768,7 +791,7 @@ export class Subtext {
     );
   }
 
-  /** Poll an async batch transcript job (0 credits; results retained for 24 hours). */
+  /** Poll a single or batch transcript job (0 credits; results retained for 24 hours). */
   async job(jobId: string, options: JobOptions = {}): Promise<BatchJob> {
     const cleanId = validateJobId(jobId);
     const params = new URLSearchParams();
@@ -950,7 +973,7 @@ export class Subtext {
     extraHeaders: Record<string, string>,
     accept: string,
     callerSignal?: AbortSignal,
-    method: 'GET' | 'POST' = 'GET',
+    method: 'GET' | 'POST' | 'DELETE' = 'GET',
     body?: string,
   ): Promise<{ response: Response; bodyText: string }> {
     const query = params && params.toString() ? `?${params.toString()}` : '';
@@ -967,7 +990,7 @@ export class Subtext {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
     const ambiguousRetrySafe = Boolean(headers['Idempotency-Key']) ||
-      (method !== 'POST' && path !== '/api/v1/search');
+      (method === 'GET' && path !== '/api/v1/search');
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       const controller = new AbortController();

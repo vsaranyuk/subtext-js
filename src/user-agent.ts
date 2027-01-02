@@ -1,5 +1,5 @@
 /** Keep equal to `version` in package.json; test/user-agent.test.mjs checks it. */
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 /**
  * `subtextapi-js/<version>` on server runtimes, `undefined` in browsers.

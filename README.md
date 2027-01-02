@@ -1,6 +1,6 @@
 # subtextapi (JavaScript / TypeScript SDK)
 
-Zero-dependency TypeScript and JavaScript SDK for the [Subtext](https://subtextapi.com) YouTube Transcript, Comments, Discovery, and Async Batch API. Runs on Node.js 18+, Next.js, Vercel Edge, Cloudflare Workers, Bun, and Deno using native `fetch`.
+Zero-dependency TypeScript and JavaScript SDK for the [Subtext](https://subtextapi.com) YouTube Transcript, Comments, Discovery, Queue, and Batch API. Runs on Node.js 18+, Next.js, Vercel Edge, Cloudflare Workers, Bun, and Deno using native `fetch`.
 
 ## Install
 
@@ -68,6 +68,36 @@ const account = await subtext.account();
 console.log(account.credits_remaining);
 ```
 
+## Choose a transcript method
+
+| When | Method | What you receive |
+| --- | --- | --- |
+| Someone is waiting, or you need a time range | `transcript` (GET) | The transcript in the response |
+| Independent videos arrive in bursts, or you may disconnect | `queueTranscript` (POST, SDK 1.3.0+) | One durable job ID per video |
+| A list of up to 50 videos, playlist or channel belongs together | `batchTranscripts` (Batch POST) | One job ID with per-video results |
+
+GET never switches to a job. Submitting a POST after a GET timeout can charge twice. Both POST methods require an API key.
+
+```ts
+import { Subtext } from 'subtextapi';
+
+const client = new Subtext();
+const job = await client.queueTranscript('dQw4w9WgXcQ', {
+  format: 'text', idempotencyKey: 'order-123-video-1',
+});
+console.log(job.job_id); // Save this ID before waiting.
+const done = await client.waitForJob(job.job_id, { pollIntervalMs: 5000 });
+const item = done.results[0];
+if (!item || item.error_code) throw new Error(item?.error_code ?? done.error ?? 'No result');
+console.log(item.transcript);
+```
+
+Use a unique `idempotencyKey` for each operation. If submission times out, retry the same POST with the same key and parameters within 24 hours. Reusing that key across single and Batch requests returns 409. Without a key, each submission can create a new purchase.
+
+A single job reserves one credit on acceptance and spends it only on success. Check the item even when the job says `completed`: `no_captions` costs zero. A wait timeout stops polling. Resume with `job` and the saved ID, or call `cancelTranscriptJob` before processing starts (404 if no longer cancellable). Results expire 24 hours after submission.
+
+Allow up to 500 active single jobs per account, separate from the default five Batch jobs. At the account limit (409), wait for jobs to finish. Polling costs zero credits but shares the account RPM limit. For many jobs, use an HTTPS webhook. Respect `Retry-After` on 429 or 503.
+
 ## Methods
 
 | Method | Endpoint | Credits | Returns |
@@ -87,6 +117,8 @@ console.log(account.credits_remaining);
 | `channelLatest(channel, opts?)` | `GET /api/v1/channel/latest` | 0 | `ChannelLatest` (`source`, latest ~15 `items` from Atom RSS) |
 | `search(query \| { cursor }, opts?)` | `GET /api/v1/search` | 1/page | `SearchPage` (`items` of video (including Shorts)/channel/playlist, `has_more`, `next_cursor`) |
 | `iterateSearch(query, opts?)` | `GET /api/v1/search` | 1/page | Async generator with `maxPages` cap (default `5`) |
+| `queueTranscript(video, ...)` | `POST /api/v1/transcript/jobs` | 1 on success | `BatchJobCreated` |
+| `cancelTranscriptJob(job_id)` | `DELETE /api/v1/transcript/jobs/{job_id}` | 0 | Releases the queued job's reserve |
 | `batchTranscripts(opts)` | `POST /api/v1/transcript/batch` | 1/succeeded item | `BatchJobCreated` (`job_id`, `status`, `poll_url`, `expires_at`) |
 | `job(jobId, opts?)` | `GET /api/v1/jobs/{job_id}` | 0 | `BatchJob` (`status`, `completed_items`, `failed_items`, `results`) |
 | `waitForJob(jobId, opts?)` | `GET /api/v1/jobs/{job_id}` | 0 | Polls `job()` until `completed` or `failed` (`pollIntervalMs`, `timeoutMs`, `signal`) |
@@ -96,7 +128,7 @@ console.log(account.credits_remaining);
 
 On server runtimes (Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge) requests carry `User-Agent: subtextapi-js/<version>`. Browsers keep their own.
 
-By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls (except unkeyed search) up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate batch jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
+By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls (except unkeyed search) up to 2 times (`maxRetries: 2`), honoring `Retry-After` (capped at 30 seconds). On either transcript POST without an `idempotencyKey`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotencyKey` is provided (preventing duplicate jobs). Pass `idempotencyKey` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Set `maxRetries: 0` to disable retries.
 
 Refused calls (`no_captions`, `language_not_available`, `comments_disabled`, `video_unavailable`) cost 0 credits and throw `SubtextError`:
 
