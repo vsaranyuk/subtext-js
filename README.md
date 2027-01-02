@@ -48,6 +48,10 @@ const comments = await subtext.comments('dQw4w9WgXcQ', {
 // 5. Video metadata, search, playlists, and channels
 const meta = await subtext.video('dQw4w9WgXcQ');
 const search = await subtext.search('neural networks', { type: 'video', sort: 'relevance' });
+const shorts = await subtext.search('pizza', { type: 'shorts', subtitles: true });
+const clips = await subtext.search('neural networks', {
+  includeMatches: true, includeChapters: true, language: 'en', region: 'US',
+});
 const latest = await subtext.channelLatest('@3blue1brown'); // 0 credits (RSS)
 
 // 6. Async batch transcripts (up to 50 videos, or a playlist / channel)
@@ -81,7 +85,7 @@ console.log(account.credits_remaining);
 | `iterateChannelVideos(channel, opts?)` | `GET /api/v1/channel/videos` | 1/page | Async generator with `maxPages` cap (default `5`) |
 | `resolveChannel(channel, opts?)` | `GET /api/v1/channel/resolve` | 0 | `ChannelResolution` (`channel_id`, `handle`, `rss_url`) |
 | `channelLatest(channel, opts?)` | `GET /api/v1/channel/latest` | 0 | `ChannelLatest` (`source`, latest ~15 `items` from Atom RSS) |
-| `search(query \| { cursor }, opts?)` | `GET /api/v1/search` | 1/page | `SearchPage` (`items` of video/channel/playlist, `has_more`, `next_cursor`) |
+| `search(query \| { cursor }, opts?)` | `GET /api/v1/search` | 1/page | `SearchPage` (`items` of video (including Shorts)/channel/playlist, `has_more`, `next_cursor`) |
 | `iterateSearch(query, opts?)` | `GET /api/v1/search` | 1/page | Async generator with `maxPages` cap (default `5`) |
 | `batchTranscripts(opts)` | `POST /api/v1/transcript/batch` | 1/succeeded item | `BatchJobCreated` (`job_id`, `status`, `poll_url`, `expires_at`) |
 | `job(jobId, opts?)` | `GET /api/v1/jobs/{job_id}` | 0 | `BatchJob` (`status`, `completed_items`, `failed_items`, `results`) |
@@ -136,3 +140,9 @@ console.log(tx.text); // plain text; use transcriptText(..., { format: 'md' }) f
 ## License
 
 [MIT](LICENSE)
+
+## Search results
+
+Shorts use `type="shorts"` and return `kind="video"` cards. Duration and author can be missing on Shorts shelves (0 and empty string). The `subtitles` filter asks YouTube for captioned videos. It cannot guarantee transcript access. Language and region set the YouTube interface locale, not the spoken language.
+
+Request speech snippets and chapters independently on the first page. Each match has `text`, `source`, `start_seconds` and a timestamped `url`. Chapters have `title`, `start` in seconds and `time_text`. Both collections can be empty. The cursor carries the original options. YouTube treats date and popularity as preferences, so strict order is not guaranteed.

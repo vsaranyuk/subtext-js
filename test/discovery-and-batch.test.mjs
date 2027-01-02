@@ -478,3 +478,32 @@ test('client-side validation rejects invalid discovery and batch inputs before f
 
   assert.equal(called, false);
 });
+
+test('Shorts, caption matches and chapters persist through cursor pagination', async () => {
+  const seen = [];
+  const client = new Subtext({
+    apiKey: 'stx_test',
+    fetch: async (url) => {
+      seen.push(Object.fromEntries(new URL(url).searchParams));
+      return jsonResponse({
+        type: 'shorts',
+        items: [{ kind: 'video', matches: [{ start_seconds: 0 }], chapters: [{ title: 'Intro' }] }],
+        has_more: seen.length === 1,
+        next_cursor: 'cur_v1.more',
+      });
+    },
+  });
+  for await (const page of client.iterateSearch('pizza', {
+    type: 'shorts', includeMatches: true, includeChapters: true, subtitles: true,
+    region: 'KZ', language: 'ru',
+  })) {
+    assert.equal(page.items[0].matches[0].start_seconds, 0);
+    assert.equal(page.items[0].chapters[0].title, 'Intro');
+  }
+  assert.deepEqual(seen, [
+    { q: 'pizza', type: 'shorts', include_matches: 'true', include_chapters: 'true',
+      subtitles: 'true', region: 'KZ', language: 'ru' },
+    { cursor: 'cur_v1.more' },
+  ]);
+  await assert.rejects(client.search('pizza', { type: 'channel', subtitles: true }), SubtextError);
+});
