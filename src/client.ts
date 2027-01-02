@@ -48,7 +48,7 @@ const TRANSCRIPT_TEXT_FORMATS = new Set<string>(['md', 'text', 'srt', 'vtt']);
 const COMMENTS_TEXT_FORMATS = new Set<string>(['md', 'text', 'csv']);
 const COMMENT_SORTS = new Set<string>(['top', 'newest']);
 const CHANNEL_TABS = new Set<string>(['videos', 'shorts', 'streams']);
-const SEARCH_TYPES = new Set<string>(['video', 'channel', 'playlist']);
+const SEARCH_TYPES = new Set<string>(['video', 'shorts', 'channel', 'playlist']);
 const SEARCH_SORTS = new Set<string>(['relevance', 'views', 'date']);
 const UPLOAD_DATE_FILTERS = new Set<string>(['all', 'hour', 'today', 'week', 'month', 'year']);
 const DURATION_FILTERS = new Set<string>(['all', 'short', 'medium', 'long']);
@@ -626,7 +626,7 @@ export class Subtext {
     const options: SearchOptions = isObj ? queryOrOptions : maybeOptions;
 
     if (options.type !== undefined && !SEARCH_TYPES.has(options.type)) {
-      throw invalidParam("type must be 'video', 'channel', or 'playlist'", 'type');
+      throw invalidParam("type must be 'video', 'shorts', 'channel', or 'playlist'", 'type');
     }
     if (options.sort !== undefined && !SEARCH_SORTS.has(options.sort)) {
       throw invalidParam("sort must be 'relevance', 'views', or 'date'", 'sort');
@@ -651,6 +651,24 @@ export class Subtext {
       }
       params.set('q', primary);
     }
+    const extras = options.subtitles || options.includeMatches || options.includeChapters;
+    if (extras && (options.type === 'channel' || options.type === 'playlist')) {
+      throw invalidParam('Caption and chapter options require video or shorts', 'type');
+    }
+    if (cursor && (extras || options.language !== undefined || options.region !== undefined)) {
+      throw invalidParam('Pass search options on the first page only', 'cursor');
+    }
+    if (options.language !== undefined) {
+      if (!/^[a-z]{2,3}(?:-(?:[a-z]{2}|[0-9]{3}))?$/i.test(options.language)) throw invalidParam('Invalid language', 'language');
+      params.set('language', options.language);
+    }
+    if (options.region !== undefined) {
+      if (!/^[a-z]{2}$/i.test(options.region)) throw invalidParam('Invalid region', 'region');
+      params.set('region', options.region);
+    }
+    if (options.subtitles) params.set('subtitles', 'true');
+    if (options.includeMatches) params.set('include_matches', 'true');
+    if (options.includeChapters) params.set('include_chapters', 'true');
     if (options.type !== undefined) params.set('type', options.type);
     if (options.sort !== undefined) params.set('sort', options.sort);
     if (options.uploadDate !== undefined) params.set('upload_date', options.uploadDate);

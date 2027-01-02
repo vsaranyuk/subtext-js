@@ -2,7 +2,7 @@ export type TranscriptTextFormat = 'md' | 'text' | 'srt' | 'vtt';
 export type CommentsTextFormat = 'md' | 'text' | 'csv';
 export type CommentSort = 'top' | 'newest';
 export type ChannelTab = 'videos' | 'shorts' | 'streams';
-export type SearchType = 'video' | 'channel' | 'playlist';
+export type SearchType = 'video' | 'shorts' | 'channel' | 'playlist';
 export type SearchSort = 'relevance' | 'views' | 'date';
 export type UploadDateFilter = 'all' | 'hour' | 'today' | 'week' | 'month' | 'year';
 export type DurationFilter = 'all' | 'short' | 'medium' | 'long';
@@ -141,6 +141,14 @@ export interface IterateChannelVideosOptions extends RequestOptions {
 export interface SearchOptions extends RequestOptions {
   /** Result type (default: `'video'`). */
   type?: SearchType;
+  /** Request results with subtitles. Track availability may vary. */
+  subtitles?: boolean;
+  includeMatches?: boolean;
+  includeChapters?: boolean;
+  /** YouTube interface language, e.g. en, zh-TW or es-419. */
+  language?: string;
+  /** Two-letter country code. */
+  region?: string;
   /** Sort order (default: `'relevance'`). */
   sort?: SearchSort;
   /** Upload date filter (default: `'all'`). */
@@ -407,7 +415,16 @@ export interface ChannelLatest {
   items: RssVideoItem[];
 }
 
+export interface SearchMatch {
+  text: string;
+  source: 'automatic_captions' | 'creator_captions' | 'unknown';
+  start_seconds: number;
+  url: string;
+}
+
 export interface SearchVideoItem {
+  matches?: SearchMatch[];
+  chapters?: Chapter[];
   kind: 'video';
   video_id: string;
   url: string;

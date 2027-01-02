@@ -44,6 +44,7 @@ export type {
   SearchCursorOptions,
   SearchItem,
   SearchOptions,
+  SearchMatch,
   SearchPage,
   SearchPlaylistItem,
   SearchSort,
