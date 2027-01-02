@@ -208,6 +208,10 @@ export interface BatchTranscriptsOptions extends RequestOptions {
   idempotencyKey?: string;
 }
 
+export type QueueTranscriptOptions = Omit<
+  BatchTranscriptsOptions, 'videos' | 'playlist' | 'channel' | 'tab' | 'limit'
+>;
+
 export interface JobOptions extends RequestOptions {
   /** Max item results returned in this page (`1` to `50`, default: `50`). */
   limit?: number;

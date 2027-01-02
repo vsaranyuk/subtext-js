@@ -573,3 +573,44 @@ test('Search only retries ambiguous failures with a stable idempotency key', asy
     }
   }
 });
+
+test('queue one transcript, pass options and cancel without a JSON response', async () => {
+  const calls = [];
+  const client = new Subtext({
+    apiKey: 'stx_test',
+    fetch: async (url, init) => {
+      calls.push([init.method, new URL(url).pathname]);
+      if (init.method === 'DELETE') {
+        assert.equal(init.body, undefined);
+        return new Response(null, { status: 204 });
+      }
+      assert.equal(init.headers['Idempotency-Key'], 'order-1');
+      assert.deepEqual(JSON.parse(init.body), {
+        video: 'dQw4w9WgXcQ', format: 'text', lang: 'en', translate: 'es',
+        timestamps: true, webhook_url: 'https://example.com/done',
+      });
+      return queuedBatchResponse();
+    },
+  });
+  const job = await client.queueTranscript(' dQw4w9WgXcQ ', {
+    format: 'text', lang: 'en', translate: 'es', timestamps: true,
+    webhookUrl: 'https://example.com/done', idempotencyKey: 'order-1',
+  });
+  await client.cancelTranscriptJob(job.job_id);
+  await assert.rejects(client.queueTranscript(' '), SubtextError);
+  await assert.rejects(client.cancelTranscriptJob('../bad'), SubtextError);
+  assert.deepEqual(calls, [
+    ['POST', '/api/v1/transcript/jobs'],
+    ['DELETE', '/api/v1/transcript/jobs/job_retry1'],
+  ]);
+});
+
+test('unkeyed queue request does not retry ambiguous failure', async () => {
+  let attempts = 0;
+  const client = new Subtext({
+    apiKey: 'stx_test',
+    fetch: async () => { attempts++; throw new Error('lost response'); },
+  });
+  await assert.rejects(client.queueTranscript('dQw4w9WgXcQ'), SubtextError);
+  assert.equal(attempts, 1);
+});
